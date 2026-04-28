@@ -46,6 +46,9 @@ GoalSync is a **smart Jira integration** that enhances project management by tra
 
 ![GoalSync UI](https://via.placeholder.com/600x300?text=GoalSync+Panel)
 
+
+- Design: landing UX updated; see `docs/UX/landing-ux-design.md` for flow and states.
+
 ## 🤖 Future Enhancements
 
 - 📊 Advanced ML models for better risk predictions.  
