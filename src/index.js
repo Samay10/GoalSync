@@ -1,4 +1,4 @@
-import { Resolver } from '@forge/bridge';
+import Resolver from '@forge/resolver';
 import api, { route } from '@forge/api';
 import { execFile } from 'child_process';
 import path from 'path';
