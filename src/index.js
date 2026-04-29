@@ -1,23 +1,16 @@
-import { Resolver } from '@forge/bridge';
+import { Resolver } from '@forge/resolver';
 import api, { route } from '@forge/api';
-import { execFile } from 'child_process';
-import path from 'path';
 
 const resolver = new Resolver();
 
 // Helper function to call the ML model
-const runMLModel = (inputData) => {
-  return new Promise((resolve, reject) => {
-    const scriptPath = path.join(__dirname, 'ml', 'isseDExt.py'); // Path to the ML model script
-    const child = execFile('python', [scriptPath], { input: JSON.stringify(inputData) }, (error, stdout, stderr) => {
-      if (error) {
-        console.error('Error executing ML script:', error);
-        reject(stderr || error.message);
-      } else {
-        resolve(JSON.parse(stdout));
-      }
-    });
-  });
+const runMLModel = async (inputData) => {
+  // Lightweight heuristic prediction to avoid child process usage in Forge runtime
+  const progress = Number(inputData.progress) || 0;
+  const isDelayed = Number(inputData.isDelayed) === 1;
+  // Simple rule: if progress < 50 or labeled Delayed -> predict at-risk
+  const prediction = (progress < 50 || isDelayed) ? 1 : 0;
+  return { prediction };
 };
 
 // Define the resolver to fetch goal data from Jira and run ML predictions
