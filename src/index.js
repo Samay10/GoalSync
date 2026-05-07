@@ -1,71 +1,96 @@
-import { Resolver } from '@forge/bridge';
+import Resolver from '@forge/resolver';
 import api, { route } from '@forge/api';
-import { execFile } from 'child_process';
-import path from 'path';
 
 const resolver = new Resolver();
 
-// Helper function to call the ML model
-const runMLModel = (inputData) => {
-  return new Promise((resolve, reject) => {
-    const scriptPath = path.join(__dirname, 'ml', 'isseDExt.py'); // Path to the ML model script
-    const child = execFile('python', [scriptPath], { input: JSON.stringify(inputData) }, (error, stdout, stderr) => {
-      if (error) {
-        console.error('Error executing ML script:', error);
-        reject(stderr || error.message);
-      } else {
-        resolve(JSON.parse(stdout));
-      }
-    });
-  });
+const DEFAULT_GOAL_DATA = {
+  goalName: 'No Goal Set',
+  progress: '0%',
+  labels: [],
+  mlPrediction: 'On Track',
 };
 
-// Define the resolver to fetch goal data from Jira and run ML predictions
+const normalizeProgress = (rawProgress) => {
+  const numericProgress = Number.parseInt(rawProgress, 10);
+
+  if (Number.isNaN(numericProgress)) {
+    return 0;
+  }
+
+  return Math.min(Math.max(numericProgress, 0), 100);
+};
+
+const normalizeLabels = (rawLabels) => {
+  if (!Array.isArray(rawLabels)) {
+    return [];
+  }
+
+  return rawLabels.filter((label) => typeof label === 'string' && label.trim().length > 0);
+};
+
+const normalizeGoalName = (rawGoalName) => {
+  if (typeof rawGoalName === 'string' && rawGoalName.trim().length > 0) {
+    return rawGoalName;
+  }
+
+  if (rawGoalName && typeof rawGoalName === 'object' && typeof rawGoalName.value === 'string') {
+    return rawGoalName.value;
+  }
+
+  return DEFAULT_GOAL_DATA.goalName;
+};
+
+const predictGoalRisk = ({ progress, labels }) => {
+  const normalizedLabels = labels.map((label) => label.toLowerCase());
+
+  if (normalizedLabels.includes('delayed') || normalizedLabels.includes('blocked') || progress < 50) {
+    return 'At Risk';
+  }
+
+  return 'On Track';
+};
+
+const getIssueKey = (req) => req?.context?.extension?.issue?.key;
+
 resolver.define('fetchGoalData', async (req) => {
-  const issueKey = req.context.extension.issue.key; // Retrieve the issue key from the request context
-  console.log('Fetching data for issue:', issueKey); // Log the issue key for debugging
+  const issueKey = getIssueKey(req);
+
+  if (!issueKey) {
+    console.warn('Cannot fetch goal data: missing issue key in Forge context');
+    return DEFAULT_GOAL_DATA;
+  }
 
   try {
-    // Make an API call to Jira to fetch custom goal-related fields (goal name, progress, and labels)
     const res = await api.asUser().requestJira(route`/rest/api/3/issue/${issueKey}?fields=customfield_12345,customfield_67890,labels`);
-    console.log('Jira API Response:', res); // Log the response from the Jira API
 
     if (!res.ok) {
       console.warn(`Failed to fetch data for issue ${issueKey}: ${res.status}`);
-      return { goalName: 'Error', progress: '0%', labels: [], mlPrediction: 'Error' };
+      return {
+        ...DEFAULT_GOAL_DATA,
+        goalName: 'Unavailable',
+        mlPrediction: 'Unavailable',
+      };
     }
 
-    // Parse the response to JSON
     const data = await res.json();
-    console.log('Fetched Data:', data); // Log the data for debugging purposes
+    const fields = data?.fields || {};
+    const labels = normalizeLabels(fields.labels);
+    const progress = normalizeProgress(fields.customfield_67890);
 
-    // Extract the goal-related fields
-    const goalName = data.fields.customfield_12345 || 'No Goal Set'; // Fallback if goal name is missing
-    const progress = data.fields.customfield_67890 || '0'; // Fallback if progress is missing
-    const labels = data.fields.labels || []; // Fallback if labels are missing
-
-    // Prepare input for ML model
-    const mlInput = {
-      progress: parseInt(progress, 10), // Ensure progress is a number
-      isDelayed: labels.includes('Delayed') ? 1 : 0, // Example: check if 'Delayed' label exists
-    };
-
-    // Run the ML model
-    const mlResult = await runMLModel(mlInput);
-    console.log('ML Prediction:', mlResult); // Log the ML prediction
-
-    // Return the goal data along with the ML prediction
     return {
-      goalName,
+      goalName: normalizeGoalName(fields.customfield_12345),
       progress: `${progress}%`,
       labels,
-      mlPrediction: mlResult.prediction === 1 ? 'At Risk' : 'On Track',
+      mlPrediction: predictGoalRisk({ progress, labels }),
     };
   } catch (error) {
     console.error(`Error fetching goal data for issue ${issueKey}:`, error);
-    return { goalName: 'Error', progress: '0%', labels: [], mlPrediction: 'Error' };
+    return {
+      ...DEFAULT_GOAL_DATA,
+      goalName: 'Unavailable',
+      mlPrediction: 'Unavailable',
+    };
   }
 });
 
-// Export the resolver definitions, which will be used by Forge for the panel behavior
 export const handler = resolver.getDefinitions();
